@@ -1,4 +1,5 @@
 gui_results_manual/
+.anylogic-workspace/
 *_BUILD/
 *.alp.autosave
 results/classes/

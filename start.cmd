@@ -1,6 +1,7 @@
 @echo off
 setlocal EnableExtensions
 set "SEM7_MODEL=%~dp0Cloud_Load_Coursework.alp"
+set "SEM7_WORKSPACE=%~dp0.anylogic-workspace"
 set "SEM7_ANYLOGIC="
 
 if not exist "%SEM7_MODEL%" goto model_missing
@@ -31,11 +32,11 @@ if not defined SEM7_ANYLOGIC (
 if not defined SEM7_ANYLOGIC goto anylogic_missing
 
 if /i "%~1"=="--check" (
-    echo "%SEM7_ANYLOGIC%" -r "%SEM7_MODEL%" Simulation
+    echo "%SEM7_ANYLOGIC%" -data "%SEM7_WORKSPACE%" -r "%SEM7_MODEL%" Simulation
     exit /b 0
 )
 
-start "" /D "%~dp0" "%SEM7_ANYLOGIC%" -r "%SEM7_MODEL%" Simulation
+start "" /D "%~dp0" "%SEM7_ANYLOGIC%" -data "%SEM7_WORKSPACE%" -r "%SEM7_MODEL%" Simulation
 if errorlevel 1 goto launch_failed
 exit /b 0
 
