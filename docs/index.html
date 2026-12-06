@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#153a3a">
+  <title>Модель облачного приложения | Малышко А. В.</title>
+  <link rel="stylesheet" href="./web/style.css">
+  <script type="module" src="./web/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell top-inner">
+      <span class="course"><span class="mark" aria-hidden="true">∿</span> Имитационное моделирование</span>
+      <nav aria-label="Материалы курсовой"><a href="#experiment">Эксперимент</a><a href="./report.docx" download="Курсовая работа Малышко.docx">Отчёт Word</a><a href="https://github.com/Mallartt/sem7-modeling">GitHub ↗</a></nav>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="intro">
+      <div><h1>Модель облачного приложения</h1>
+      <p>Четыре режима обработки одного потока запросов. Целевое время ответа (SLO) составляет 2 секунды.</p></div>
+      <p class="author">Малышко А. В.<br>ИУ5-74Б</p>
+    </section>
+    <noscript><p class="notice">Для запуска расчёта включите JavaScript в браузере.</p></noscript>
+    <section class="panel controls-panel" aria-label="Управление прогоном">
+      <div class="time-area">
+        <div class="time-line"><span class="status" id="run-status" role="status">Загрузка модели</span><span><strong id="clock">0</strong> / <span id="horizon">1800</span> с</span></div>
+        <progress id="progress" aria-label="Время моделирования" value="0" max="1800"></progress>
+      </div>
+      <div class="controls">
+        <button type="button" id="toggle" class="primary" disabled>Запустить</button>
+        <button type="button" id="finish" disabled>Сразу к результату</button>
+        <button type="button" id="reset" disabled>Сбросить</button>
+        <label class="speed">Скорость <select id="speed" aria-label="Скорость прогона"><option value="10">10×</option><option selected value="60">60×</option><option value="180">180×</option></select></label>
+      </div>
+      <p id="error" class="notice" role="alert" hidden></p>
+    </section>
+    <section class="panel section" aria-labelledby="compare-heading">
+      <div class="section-title"><h2 id="compare-heading">Сравнение режимов</h2><span class="meta">Общий поток, seed 1</span></div>
+      <div class="table-scroll" tabindex="0" aria-label="Сравнение режимов, таблица с горизонтальной прокруткой">
+        <table class="metrics">
+          <thead><tr><th scope="col">Режим</th><th scope="col">Работают</th><th scope="col">Запуск</th><th scope="col">Очередь</th><th scope="col">Поступило</th><th scope="col">Готово</th><th scope="col">Отказы</th><th scope="col">Таймауты</th><th scope="col">SLO, %</th></tr></thead>
+          <tbody id="comparison"></tbody>
+        </table>
+      </div>
+      <p class="note">«Запуск» показывает число готовящихся серверов. SLO рассчитан от всех поступивших запросов.</p>
+    </section>
+    <div class="columns">
+      <section class="panel section" aria-labelledby="chart-heading">
+        <div class="section-title chart-heading"><h2 id="chart-heading">Динамика нагрузки</h2>
+          <label class="visually-hidden" for="metric">Показатель графика</label>
+          <select id="metric"><option value="queue">Очередь</option><option value="active">Работающие серверы</option></select>
+        </div>
+        <div class="plot"><canvas id="chart" role="img" aria-label="График очереди по четырём режимам"></canvas></div>
+        <ul id="legend" class="legend" aria-label="Режимы на графике"></ul>
+        <p class="note">Шаг измерения на графике составляет 10 с.</p>
+      </section>
+      <section class="panel section settings" aria-labelledby="settings-heading">
+        <div class="section-title"><h2 id="settings-heading">Параметры режима</h2></div>
+        <form id="settings">
+          <fieldset id="settings-fields" disabled>
+            <label>Режим<select id="policy" name="policy"></select></label>
+            <div class="fields">
+              <label>Среднее время, с<input id="mean" name="mean" type="number" min="0.001" step="any" required value="0.25"></label>
+              <label>Лимит серверов<input id="limit" name="limit" type="number" min="1" max="10" step="1" required value="10"></label>
+            </div>
+            <p id="mode-hint" class="note"></p>
+            <button type="submit" id="apply-settings">Применить</button>
+          </fieldset>
+        </form>
+        <p id="feedback" class="feedback" role="status"></p>
+      </section>
+    </div>
+    <section class="panel section" aria-labelledby="path-heading">
+      <div class="section-title"><h2 id="path-heading">Путь запроса</h2></div>
+      <ol class="flow">
+        <li><b>Источник</b><span>Поток меняется по этапам</span></li>
+        <li><b>Допуск</b><span>Ограничитель может отклонить запрос</span></li>
+        <li><b>Очередь FIFO</b><span>Первым выходит тот, кто пришёл раньше</span></li>
+        <li><b>Сервер</b><span>Свободный обработчик принимает запрос</span></li>
+        <li><b>Ответ</b><span>Учитывается полное время запроса</span></li>
+      </ol>
+      <p class="note">По этапам нагрузка составляет 5, 15, 32, 12 и 5 запросов/с. Контроллер проверяет нагрузку каждые 10 с, запуск сервера занимает 60 с.</p>
+    </section>
+    <section id="experiment" class="panel section" aria-labelledby="experiment-heading">
+      <div class="section-title"><h2 id="experiment-heading">Эксперимент со временем обработки</h2></div>
+      <p class="description">Доля запросов с ответом за 2 секунды при разном среднем времени обработки. Результаты серии прогонов из курсовой.</p>
+      <div class="table-scroll" tabindex="0" aria-label="Результаты серии экспериментов">
+        <table><thead><tr><th scope="col">Среднее время, с</th><th scope="col">Постоянные серверы</th><th scope="col">Автомасштабирование</th><th scope="col">Дросселирование</th><th scope="col">Совместный режим</th></tr></thead><tbody id="experiment-body"></tbody></table>
+      </div>
+      <p id="experiment-note" class="note"></p>
+    </section>
+  </main>
+</body>
+</html>
