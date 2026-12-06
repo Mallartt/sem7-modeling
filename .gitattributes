@@ -1,0 +1,6 @@
+* text=auto
+*.alp -text
+*.csv -text
+*.cmd text eol=crlf
+*.docx binary
+*.png binary

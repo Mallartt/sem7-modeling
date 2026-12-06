@@ -1,0 +1,20 @@
+{
+  "horizonSeconds": 1800,
+  "meanServiceSeconds": 0.25,
+  "minInstances": 2,
+  "initialInstances": 2,
+  "maxInstances": 10,
+  "queueCapacity": 200,
+  "waitingDeadlineSeconds": 2,
+  "responseSloSeconds": 2,
+  "monitorSeconds": 10,
+  "targetUtilization": 0.75,
+  "lowUtilization": 0.30,
+  "lowWindows": 3,
+  "cooldownSeconds": 30,
+  "startupSeconds": 60,
+  "admissionUtilization": 0.85,
+  "bucketTokensPerInstance": 2,
+  "loadStarts": [0, 300, 900, 1050, 1500],
+  "loadRates": [5, 15, 32, 12, 5]
+}

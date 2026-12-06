@@ -1,0 +1,330 @@
+public CloudSimulation[] clouds = new CloudSimulation[4];
+public CloudSimulation.Snapshot[] displayStates = new CloudSimulation.Snapshot[4];
+public CloudSimulation.Summary[] finalSummaries = new CloudSimulation.Summary[4];
+@SuppressWarnings("unchecked")
+public java.util.List<CloudSimulation.ServerView>[] serverCache = new java.util.List[4];
+public String[] journalCache = new String[4];
+public boolean resultsExported = false;
+public int activeTab = 0, selectedPolicy = 3, serviceCase = 1;
+public String manualRunDirectory = "gui_results_manual/pending";
+public String[] runtimeFeedback = new String[4];
+public int runtimeChangeCount = 0;
+public final String[] labels = {"Постоянные серверы", "Автомасштабирование", "Дросселирование", "Совместный режим"};
+public final double[] serviceLevels = {0.125, 0.25, 0.5, 1.0};
+/*SERVICE_ARRAYS*/
+
+public double number(int i, String metric) {
+    if (displayStates[i] == null) return 0;
+    CloudSimulation.Snapshot s = displayStates[i];
+    if (metric.equals("queue")) return s.queue;
+    if (metric.equals("active")) return s.active;
+    if (metric.equals("pending")) return s.pending;
+    if (metric.equals("busy")) return s.busy;
+    if (metric.equals("received")) return s.arrivals;
+    if (metric.equals("completed")) return s.completed;
+    if (metric.equals("reject")) return s.rejected429 + s.overflow;
+    if (metric.equals("timeout")) return s.timeouts;
+    if (metric.equals("slo")) return s.arrivals == 0 ? 0 : 100.0 * s.successWithinSlo / s.arrivals;
+    return 0;
+}
+public String fmt(double x, int digits) {
+    return String.format(java.util.Locale.US, "%." + digits + "f", x);
+}
+private void logScreenSelection() {
+    try {
+        java.nio.file.Path uiDir=java.nio.file.Paths.get(resultsDirectory());
+        java.nio.file.Files.createDirectories(uiDir);
+        java.nio.file.Files.writeString(uiDir.resolve("ui_actions.txt"),
+            "t="+time()+"; screen="+activeTab+"; policy="+selectedPolicy+"; serviceCase="+serviceCase+"\n",
+            java.nio.charset.StandardCharsets.UTF_8,java.nio.file.StandardOpenOption.CREATE,
+            java.nio.file.StandardOpenOption.APPEND);
+    } catch(java.io.IOException ex) { traceln("UI action log: "+ex.getMessage()); }
+}
+public void showTab(int n) {
+    if (n != 0 && n != 1 && n != 3) return;
+    activeTab = n;
+    logScreenSelection();
+    queuePlot.setVisible(n == 0);
+    instancePlot.setVisible(n == 0);
+    if (n == 0) viewComparison.navigateTo();
+    if (n == 1) viewProcess.navigateTo();
+    if (n == 3) viewServiceTime.navigateTo();
+    onChange();
+}
+public void choosePolicy(int n) {
+    selectedPolicy = n;
+    updateRuntimeButtons();
+    logScreenSelection();
+    onChange();
+}
+public void chooseServiceCase(int n) {
+    serviceCase = n;
+    logScreenSelection();
+    onChange();
+}
+public double selectedRuntimeMean() {
+    return clouds[selectedPolicy] == null ? serviceMean : clouds[selectedPolicy].runtimeMeanServiceSeconds();
+}
+public int selectedRuntimeLimit() {
+    return clouds[selectedPolicy] == null ? serverLimit : clouds[selectedPolicy].runtimeServerLimit();
+}
+public int runtimeMaximumLimit() {
+    return clouds[selectedPolicy] == null ? Math.max(1, serverLimit) : clouds[selectedPolicy].config.maxInstances;
+}
+public String runtimeHeadingText() {
+    return labels[selectedPolicy] + "  |  Среднее: " + fmt(selectedRuntimeMean(), 3) +
+        " с  |  Лимит: " + selectedRuntimeLimit();
+}
+public String liveLegendText() {
+    if (activeTab == 3) return "Опубликованные агрегаты: 15 seeds на точку. Кнопки m ниже выбирают таблицу результатов.";
+    StringBuilder b = new StringBuilder("Поток: 5 -> 15 -> 32 -> 12 -> 5 /с | SLO <= 2 с | m, с: ");
+    String[] shortNames = {"Пост.", "Масшт.", "Дросс.", "Совм."};
+    for (int i = 0; i < 4; i++) {
+        if (i > 0) b.append("; ");
+        b.append(shortNames[i]).append('=')
+            .append(fmt(clouds[i] == null ? serviceMean : clouds[i].runtimeMeanServiceSeconds(), 3));
+    }
+    return b.toString();
+}
+public String runtimeFeedbackText() {
+    if (resultsExported || time() >= 1800)
+        return "Расчёт завершён. Нажмите Stop (■), затем «Начать новый прогон».";
+    return runtimeFeedback[selectedPolicy] == null
+        ? "Настройки применяются к выбранному режиму. Для паузы нажмите кнопку внизу."
+        : runtimeFeedback[selectedPolicy];
+}
+private void updateRuntimeButtons() {
+    boolean editable = !resultsExported && time() < 1800;
+    ui_runtimePreset0Button.setEnabled(editable);
+    ui_runtimePreset1Button.setEnabled(editable);
+    ui_runtimePreset2Button.setEnabled(editable);
+    ui_runtimePreset3Button.setEnabled(editable);
+    ui_runtimeLimitDownButton.setEnabled(editable && selectedRuntimeLimit() > 1);
+    ui_runtimeLimitUpButton.setEnabled(editable && selectedRuntimeLimit() < runtimeMaximumLimit());
+}
+public String poolLegendText() {
+    CloudSimulation.Snapshot s = displayStates[selectedPolicy];
+    return "Показаны первые 10 серверов. Готовы: " + (s == null ? 0 : s.active) +
+        "; запускаются: " + (s == null ? 0 : s.pending) +
+        "\nСиний: занят. Зелёный: свободен. Жёлтый: запуск.";
+}
+public void chooseRuntimeMean(int preset) {
+    if (preset < 0 || preset >= serviceLevels.length) return;
+    applyRuntimeSettings(serviceLevels[preset], selectedRuntimeLimit());
+}
+public void changeRuntimeLimit(int delta) {
+    int value = Math.max(1, Math.min(runtimeMaximumLimit(), selectedRuntimeLimit() + delta));
+    applyRuntimeSettings(selectedRuntimeMean(), value);
+}
+public void applyRuntimeSettings(double meanSeconds, int maxServers) {
+    final int policy = selectedPolicy;
+    CloudSimulation cloud = clouds[policy];
+    if (cloud == null) {
+        runtimeFeedback[policy] = "Модель ещё инициализируется.";
+        onChange(); return;
+    }
+    if (resultsExported || time() >= 1800 || cloud.finished || cloud.currentTime >= 1800) {
+        updateRuntimeButtons();
+        onChange(); return;
+    }
+    // Synchronize pending DES events to the actual AnyLogic time before editing.
+    final double anyLogicTime = time();
+    cloud.advance(Math.min(anyLogicTime, 1800));
+    final double kernelTime = cloud.currentTime;
+    final double oldMean = cloud.runtimeMeanServiceSeconds();
+    final int oldLimit = cloud.runtimeServerLimit();
+    try {
+        cloud.updateRuntimeSettings(meanSeconds, maxServers);
+        displayStates[policy] = cloud.state();
+        cachePresentation(policy);
+        boolean changed = Double.compare(oldMean, cloud.runtimeMeanServiceSeconds()) != 0 ||
+            oldLimit != cloud.runtimeServerLimit();
+        runtimeFeedback[policy] = "t=" + fmt(kernelTime, 3) + " с: " +
+            (changed ? "применено" : "уже установлено") + " | среднее " + fmt(cloud.runtimeMeanServiceSeconds(), 3) +
+            " с | лимит " + cloud.runtimeServerLimit();
+        if (displayStates[policy].active > cloud.runtimeServerLimit())
+            runtimeFeedback[policy] += "\nЗанятые серверы завершают текущие запросы перед выводом из пула.";
+        if (changed) {
+            runtimeChangeCount++;
+            try {
+                String row = runtimeChangeCount + "," + Double.toString(anyLogicTime) + "," +
+                    Double.toString(kernelTime) + "," + CloudSimulation.Policy.values()[policy].name() + "," +
+                    Double.toString(oldMean) + "," + Double.toString(cloud.runtimeMeanServiceSeconds()) + "," +
+                    oldLimit + "," + cloud.runtimeServerLimit() + "\n";
+                java.nio.file.Files.writeString(java.nio.file.Paths.get(resultsDirectory(), "runtime_settings.csv"), row,
+                    java.nio.charset.StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.APPEND);
+            } catch (java.io.IOException ex) {
+                runtimeFeedback[policy] += "\nНастройки применены; не удалось дописать журнал: " + ex.getMessage();
+                traceln("Runtime settings log: " + ex.getMessage());
+            }
+        }
+    } catch (IllegalArgumentException | IllegalStateException ex) {
+        runtimeFeedback[policy] = "Настройки не применены: " + ex.getMessage();
+        displayStates[policy] = cloud.state(); cachePresentation(policy);
+    }
+    updateRuntimeButtons();
+    onChange();
+}
+public double offeredLambda() {
+    if (time() >= 1800) return 0;
+    if (clouds[0] == null) return 5;
+    double[] starts = clouds[0].config.loadStarts;
+    double[] rates = clouds[0].config.loadRates;
+    for (int k = starts.length - 1; k >= 0; k--) if (time() >= starts[k]) return rates[k];
+    return 0;
+}
+public CloudSimulation.ServerView serverAt(int policy, int slot) {
+    if (serverCache[policy] == null) return null;
+    int at = 0;
+    for (CloudSimulation.ServerView v : serverCache[policy]) {
+        if (v.status.equals("REMOVED")) continue;
+        if (at++ == slot) return v;
+    }
+    return null;
+}
+public String phaseName(String phase) {
+    if (phase.equals("STARTING")) return "Запускается";
+    if (phase.equals("IDLE")) return "Свободен";
+    if (phase.equals("BUSY")) return "Занят";
+    if (phase.equals("REMOVED")) return "Выведен";
+    return phase;
+}
+public String serverText(int slot) {
+    CloudSimulation.ServerView v = serverAt(selectedPolicy, slot);
+    if (v == null) return "Резерв\nслот " + (slot + 1);
+    return "Сервер #" + v.id + "\n" + phaseName(v.phase) +
+        (v.requestId == 0 ? "" : "\nзапрос #" + v.requestId);
+}
+public java.awt.Color serverColor(int slot) {
+    CloudSimulation.ServerView v = serverAt(selectedPolicy, slot);
+    if (v == null) return new java.awt.Color(237, 240, 244);
+    if (v.phase.equals("STARTING")) return new java.awt.Color(255, 224, 160);
+    if (v.phase.equals("BUSY")) return new java.awt.Color(176, 209, 248);
+    return new java.awt.Color(198, 232, 202);
+}
+public String latestRequestText() {
+    if (clouds[selectedPolicy] == null) return "Инициализация";
+    java.util.List<CloudSimulation.Request> rs = clouds[selectedPolicy].requests;
+    if (rs.isEmpty()) return "Запросы ещё не поступали";
+    CloudSimulation.Request r = rs.get(rs.size() - 1);
+    return "Последний запрос #" + r.id + ": " + r.status +
+        "; поступил " + fmt(r.arrival, 3) + " с; обработка " + fmt(r.serviceSeconds, 3) + " с" +
+        (r.instanceId < 0 ? "" : "; сервер #" + r.instanceId);
+}
+public String admissionText() {
+    CloudSimulation.Snapshot s = displayStates[selectedPolicy];
+    if (s == null) return "Инициализация";
+    double mean = selectedRuntimeMean();
+    int admittedServers = Math.min(s.active, selectedRuntimeLimit());
+    if (selectedPolicy < 2) return "Ограничитель выключен\nВесь спрос идёт дальше\nm=" + fmt(mean,3) + " с";
+    return "Токены: " + fmt(s.tokens, 2) + " / " + (2 * admittedServers) +
+        "\nПополнение: " + fmt(admissionTarget * admittedServers / mean, 2) + " в секунду" +
+        "\nm=" + fmt(mean,3) + " с; запрос = 1 токен";
+}
+public String outcomesText() {
+    CloudSimulation.Snapshot s = displayStates[selectedPolicy];
+    if (s == null) return "Инициализация";
+    return "Своевременно: " + s.successWithinSlo + "    Поздно: " + s.lateSlo +
+        "    429: " + s.rejected429 + "    Переполнение: " + s.overflow + "    Таймауты: " + s.timeouts;
+}
+public String decisionText() {
+    if (clouds[selectedPolicy] == null) return "Инициализация";
+    java.util.List<CloudSimulation.Decision> ds = clouds[selectedPolicy].decisions;
+    if (ds.isEmpty()) return "Первое измерение контроллера будет в t=10 с";
+    CloudSimulation.Decision d = ds.get(ds.size() - 1);
+    return "Контроллер, t=" + fmt(d.time, 0) + " с: " + d.action + "; спрос " + fmt(d.offeredRate, 2) +
+        " /с; загрузка окна " + fmt(100 * d.util, 1) + "%; потребность " + d.desiredInstances +
+        "; изменение " + d.change;
+}
+public void cachePresentation(int policy) {
+    serverCache[policy] = clouds[policy].serverViews();
+    java.util.List<CloudSimulation.VisualTransition> log = clouds[policy].recentTransitions();
+    StringBuilder b = new StringBuilder();
+    int first = Math.max(0, log.size() - 6);
+    for (int k = first; k < log.size(); k++) {
+        CloudSimulation.VisualTransition v = log.get(k);
+        b.append(fmt(v.time, 3)).append(" с   ").append(v.objectType).append(" #").append(v.objectId)
+            .append("   ").append(v.from).append(" -> ").append(v.to);
+        if (v.relatedId != 0) b.append("   связь #").append(v.relatedId);
+        b.append('\n');
+    }
+    journalCache[policy] = b.toString();
+
+}
+public String resultCell(int policy, int column) {
+    if (column == 0) return fmt(100 * serviceSuccess[serviceCase][policy], 2) + "%";
+    if (column == 1) return fmt(100 * serviceLow[serviceCase][policy], 2) + " - " + fmt(100 * serviceHigh[serviceCase][policy], 2);
+    if (column == 2) return fmt(serviceP95[serviceCase][policy], 3);
+    return fmt(serviceCost[serviceCase][policy], 3);
+}
+public String resultsDirectory() {
+    return manualRunDirectory;
+}
+public void initializeClouds() {
+    resultsExported = false; runtimeChangeCount = 0;
+    manualRunDirectory = java.nio.file.Paths.get("gui_results_manual", "run_" +
+        java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS")) +
+        "_" + java.util.UUID.randomUUID().toString().substring(0,8)).toString();
+    try {
+        java.nio.file.Files.createDirectories(java.nio.file.Paths.get(manualRunDirectory));
+        java.nio.file.Files.writeString(java.nio.file.Paths.get(manualRunDirectory, "runtime_settings.csv"),
+            "change,anylogic_time_seconds,kernel_time_seconds,policy,old_mean_seconds,new_mean_seconds,old_server_limit,new_server_limit\n",
+            java.nio.charset.StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
+    } catch (java.io.IOException ex) { throw new RuntimeException(ex); }
+    for (int i = 0; i < 4; i++) {
+        runtimeFeedback[i] = null; finalSummaries[i] = null;
+        CloudSimulation.Config c = new CloudSimulation.Config();
+        c.startupSeconds = startupDelay; c.maxInstances = serverLimit; c.meanServiceSeconds = serviceMean;
+        c.targetUtilization = scaleTarget; c.admissionUtilization = admissionTarget;
+        clouds[i] = new CloudSimulation(c, CloudSimulation.Policy.values()[i], runSeed);
+        clouds[i].enablePresentationLog();
+        displayStates[i] = clouds[i].state();
+        cachePresentation(i);
+    }
+    for (int k = 0; k < serviceLevels.length; k++) if (Math.abs(serviceMean - serviceLevels[k]) < 1e-12) serviceCase = k;
+    queuePlot.updateData(); instancePlot.updateData();
+    updateRuntimeButtons();
+    if (getPresentation() != null) {
+        // The presentation retains the previous toolbar speed across Stop and Run.
+        getEngine().setRealTimeMode(true);
+        getEngine().setRealTimeScale(/*INTERACTIVE_SPEED*/);
+        getPresentation().setPresentable(this);
+    }
+    showTab(1);
+    create_RefreshClouds(1);
+}
+public void refreshClouds() {
+    if (resultsExported) {
+        create_RefreshClouds(1);
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        clouds[i].advance(Math.min(time(), 1800));
+        displayStates[i] = clouds[i].state();
+        cachePresentation(i);
+    }
+    queuePlot.updateData(); instancePlot.updateData();
+    if (time() < 1800) create_RefreshClouds(1);
+    else { finishClouds(); create_RefreshClouds(1); }
+}
+public void finishClouds() {
+    if (resultsExported || time() < 1800) return;
+    for (int i = 0; i < 4; i++) {
+        clouds[i].finish(); displayStates[i] = clouds[i].state();
+        finalSummaries[i] = clouds[i].summary(); cachePresentation(i);
+        try { clouds[i].export(java.nio.file.Paths.get(resultsDirectory(), CloudSimulation.Policy.values()[i].name())); }
+        catch (java.io.IOException e) { throw new RuntimeException(e); }
+    }
+    resultsExported = true;
+    updateRuntimeButtons();
+    try {
+        java.nio.file.Files.writeString(java.nio.file.Paths.get(resultsDirectory(), "ANYLOGIC_RUN_COMPLETE.txt"),
+            "AnyLogic run completed; seed=" + runSeed + "; horizon=1800 seconds; all four policies exported.\n" +
+                (runtimeChangeCount == 0 ? "" : "Runtime settings changed; count=" + runtimeChangeCount +
+                    "; see runtime_settings.csv for exact intervention times.\n"),
+            java.nio.charset.StandardCharsets.UTF_8);
+    } catch (java.io.IOException e) { throw new RuntimeException(e); }
+    traceln("COURSEWORK_RUN_COMPLETE seed=" + runSeed + "; mean=" + serviceMean);
+    // Keep the results visible while the completed model is paused.
+    if (getPresentation() != null) getEngine().pause();
+}

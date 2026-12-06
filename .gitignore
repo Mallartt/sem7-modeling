@@ -1,0 +1,7 @@
+gui_results_manual/
+*_BUILD/
+*.alp.autosave
+results/classes/
+__pycache__/
+*.class
+~$*.docx
