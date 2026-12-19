@@ -12,7 +12,12 @@
   <header class="topbar">
     <div class="shell top-inner">
       <span class="course"><span class="mark" aria-hidden="true">∿</span> Имитационное моделирование</span>
-      <nav aria-label="Материалы курсовой"><a href="#experiment">Эксперимент</a><a href="./report.docx" download="Курсовая работа Малышко.docx">Отчёт Word</a><a href="https://github.com/Mallartt/sem7-modeling">GitHub ↗</a></nav>
+      <nav aria-label="Материалы курсовой">
+        <a href="#intervals">95% интервалы</a>
+        <a href="#experiment">Эксперимент</a>
+        <a href="./report.docx" download="Курсовая работа Малышко.docx">Отчёт Word</a>
+        <a href="https://github.com/Mallartt/sem7-modeling">GitHub ↗</a>
+      </nav>
     </div>
   </header>
   <main class="shell">
@@ -36,14 +41,14 @@
       <p id="error" class="notice" role="alert" hidden></p>
     </section>
     <section class="panel section" aria-labelledby="compare-heading">
-      <div class="section-title"><h2 id="compare-heading">Сравнение режимов</h2><span class="meta">Общий поток, seed 1</span></div>
+      <div class="section-title"><h2 id="compare-heading">Сравнение режимов</h2><span class="meta">Один прогон, seed 1</span></div>
       <div class="table-scroll" tabindex="0" aria-label="Сравнение режимов, таблица с горизонтальной прокруткой">
         <table class="metrics">
           <thead><tr><th scope="col">Режим</th><th scope="col">Работают</th><th scope="col">Запуск</th><th scope="col">Очередь</th><th scope="col">Поступило</th><th scope="col">Готово</th><th scope="col">Отказы</th><th scope="col">Таймауты</th><th scope="col">SLO, %</th></tr></thead>
           <tbody id="comparison"></tbody>
         </table>
       </div>
-      <p class="note">«Запуск» показывает число готовящихся серверов. SLO рассчитан от всех поступивших запросов.</p>
+      <p class="note">«Запуск» показывает число готовящихся серверов. SLO рассчитан от всех поступивших запросов. <a href="#intervals">Средние и 95% интервалы по 30 прогонам</a></p>
     </section>
     <div class="columns">
       <section class="panel section" aria-labelledby="chart-heading">
@@ -71,6 +76,33 @@
         <p id="feedback" class="feedback" role="status"></p>
       </section>
     </div>
+    <section id="intervals" class="panel section" aria-labelledby="intervals-heading">
+      <div class="section-title">
+        <h2 id="intervals-heading">95% доверительные интервалы</h2>
+        <label class="visually-hidden" for="interval-metric">Показатель для сравнения режимов</label>
+        <select id="interval-metric" disabled>
+          <option value="success_rate">Ответ за 2 с (SLO)</option>
+          <option value="mean_response_seconds">Среднее время ответа</option>
+          <option value="p95_response_seconds">95-й процентиль времени ответа</option>
+          <option value="instance_hours">Расход ресурсов</option>
+          <option value="rejected_rate">Доля отказов</option>
+          <option value="timeout_rate">Доля таймаутов</option>
+        </select>
+      </div>
+      <p class="description">Основной эксперимент из отчёта. Для каждого режима выполнено 30 прогонов при среднем времени обработки 0,25 с и лимите 10 серверов. Настройки текущего прогона действуют только на демонстрацию.</p>
+      <div id="interval-results" hidden>
+        <table class="interval-table" aria-labelledby="intervals-heading interval-metric">
+          <thead><tr><th scope="col">Режим</th><th scope="col">Среднее</th><th scope="col">95% интервал среднего</th></tr></thead>
+          <tbody id="interval-body"></tbody>
+        </table>
+        <div class="paired" aria-live="polite">
+          <strong>Совместный режим минус автомасштабирование</strong>
+          <span id="paired-result"></span>
+        </div>
+        <p class="note">Границы рассчитаны по распределению Стьюдента. Для сравнения двух режимов использованы разности на одних и тех же входных потоках. <span id="interval-detail"></span></p>
+      </div>
+      <p id="interval-status" class="note" role="status">Загрузка результатов…</p>
+    </section>
     <section class="panel section" aria-labelledby="path-heading">
       <div class="section-title"><h2 id="path-heading">Путь запроса</h2></div>
       <ol class="flow">
@@ -84,11 +116,11 @@
     </section>
     <section id="experiment" class="panel section" aria-labelledby="experiment-heading">
       <div class="section-title"><h2 id="experiment-heading">Эксперимент со временем обработки</h2></div>
-      <p class="description">Доля запросов с ответом за 2 секунды при разном среднем времени обработки. Результаты серии прогонов из курсовой.</p>
+      <p class="description">Доля запросов с ответом за 2 секунды. Для каждого сочетания времени и режима указаны среднее по 15 прогонам и его 95% доверительный интервал в скобках.</p>
       <div class="table-scroll" tabindex="0" aria-label="Результаты серии экспериментов">
-        <table><thead><tr><th scope="col">Среднее время, с</th><th scope="col">Постоянные серверы</th><th scope="col">Автомасштабирование</th><th scope="col">Дросселирование</th><th scope="col">Совместный режим</th></tr></thead><tbody id="experiment-body"></tbody></table>
+        <table class="service-table"><thead><tr><th scope="col">Среднее время, с</th><th scope="col">Постоянные серверы</th><th scope="col">Автомасштабирование</th><th scope="col">Дросселирование</th><th scope="col">Совместный режим</th></tr></thead><tbody id="experiment-body"></tbody></table>
       </div>
-      <p id="experiment-note" class="note"></p>
+      <p id="experiment-note" class="note" role="status">Загрузка результатов…</p>
     </section>
   </main>
 </body>

@@ -234,36 +234,132 @@ async function getFile(url) {
   return response;
 }
 
+// The Java experiments export plain CSV with numeric fields and enum names.
+async function readEstimates(file, runs) {
+  const response = await getFile('./web/' + file);
+  const [header, ...lines] = (await response.text()).trim().split(/\r?\n/);
+  const keys = header.split(',');
+  return lines.map(line => {
+    const cells = line.split(',');
+    const row = Object.fromEntries(keys.map((key, index) => [key, cells[index]]));
+    const values = [row.mean ?? row.mean_difference, row.ci95_low, row.ci95_high];
+    const [mean, low, high] = values.map(Number);
+    if (Number(row.n) !== runs || values.some(v => !v || !Number.isFinite(Number(v))) ||
+        low > mean || mean > high) {
+      throw new Error('Invalid estimate in ' + file);
+    }
+    return { ...row, mean, low, high };
+  });
+}
+
+const percentFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const preciseFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const rareFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+
+function formatEstimate(record, difference = false) {
+  const { metric, mean, low, high } = record;
+  const rate = metric.endsWith('_rate');
+  const scale = rate ? 100 : 1;
+  let unit = metric === 'instance_hours' ? 'экз.·ч' : 'с';
+  if (rate) unit = difference ? 'п. п.' : '%';
+  let formatter = rate && !difference ? percentFormat : preciseFormat;
+  if (rate && mean !== 0 && Math.abs(mean * scale) < 0.01) formatter = rareFormat;
+  const format = value => formatter.format(value * scale);
+  // A Student interval for a very rare event can extend beyond the probability domain.
+  const lower = rate && !difference ? Math.max(0, low) : low;
+  const upper = rate && !difference ? Math.min(1, high) : high;
+  return {
+    average: format(mean) + ' ' + unit,
+    interval: '[' + format(lower) + '; ' + format(upper) + '] ' + unit,
+    bounded: lower !== low || upper !== high
+  };
+}
+
+async function loadIntervals() {
+  const selector = byId('interval-metric');
+  const status = byId('interval-status');
+  try {
+    const [main, paired] = await Promise.all([
+      readEstimates('main_aggregate.csv', 30),
+      readEstimates('paired_effects.csv', 30)
+    ]);
+    const comparisons = new Map();
+    for (const { value: metric } of selector.options) {
+      const estimates = policies.map(policy =>
+        formatEstimate(main.find(r => r.policy === policy.key && r.metric === metric))
+      );
+      const effect = paired.find(r => r.reference === 'AUTOSCALE' && r.policy === 'COMBINED' && r.metric === metric);
+      comparisons.set(metric, { estimates, effect });
+    }
+
+    function showMetric() {
+      const { estimates, effect } = comparisons.get(selector.value);
+      const body = byId('interval-body');
+      body.replaceChildren();
+      policies.forEach((policy, index) => {
+        const row = body.insertRow();
+        const heading = document.createElement('th');
+        heading.scope = 'row';
+        heading.append(policyLabel(policy));
+        row.append(heading);
+        row.insertCell().textContent = estimates[index].average;
+        row.insertCell().textContent = estimates[index].interval;
+      });
+      const difference = formatEstimate(effect, true);
+      byId('paired-result').textContent = difference.average + ' · 95% ДИ ' + difference.interval;
+      const includesZero = effect.low <= 0 && effect.high >= 0;
+      const detail = includesZero
+        ? 'Интервал разности включает ноль. Различие статистически не подтверждено.'
+        : 'Интервал разности целиком ' + (effect.low > 0 ? 'выше' : 'ниже') + ' нуля.';
+      byId('interval-detail').textContent = estimates.some(e => e.bounded)
+        ? detail + ' Границы долей ограничены диапазоном от 0 до 100 %.'
+        : detail;
+    }
+    showMetric();
+    selector.addEventListener('change', showMetric);
+    selector.disabled = false;
+    status.hidden = true;
+    byId('interval-results').hidden = false;
+  } catch {
+    status.textContent = 'Не удалось загрузить интервалы. Основные результаты есть на страницах 18 и 20 отчёта.';
+  }
+}
+
 async function loadExperiment() {
   try {
-    const csv = await getFile('./web/service_time.csv');
-    const [head, ...lines] = (await csv.text()).trim().split(/\r?\n/);
-    const keys = head.trim().split(',');
+    const records = await readEstimates('service_time.csv', 15);
     const groups = new Map();
-    const counts = new Set();
-    for (const line of lines) {
-      const cells = line.split(',');
-      const field = k => cells[keys.indexOf(k)];
-      if (field('metric') !== 'success_rate') continue;
-      const mean = Number(field('mean_service_seconds'));
+    for (const record of records) {
+      if (record.metric !== 'success_rate') continue;
+      const mean = Number(record.mean_service_seconds);
       if (!groups.has(mean)) groups.set(mean, {});
-      groups.get(mean)[field('policy')] = Number(field('mean')) * 100;
-      counts.add(field('n'));
+      groups.get(mean)[record.policy] = formatEstimate(record);
     }
+    if (!groups.size) throw new Error('Missing service-time results');
+    const body = byId('experiment-body');
     for (const [mean, values] of [...groups].sort((a, b) => a[0] - b[0])) {
-      const row = byId('experiment-body').insertRow();
+      const row = body.insertRow();
       const heading = document.createElement('th');
       heading.scope = 'row';
       heading.textContent = number.format(mean);
       row.append(heading);
-      for (const policy of policies) row.insertCell().textContent = percentage.format(values[policy.key]) + ' %';
+      for (const { key, name } of policies) {
+        const cell = row.insertCell();
+        cell.dataset.policy = name;
+        const interval = document.createElement('span');
+        interval.className = 'range';
+        interval.textContent = values[key].interval;
+        cell.append(values[key].average, interval);
+      }
     }
-    byId('experiment-note').textContent = counts.size === 1 ? 'Для каждой комбинации выполнено ' + [...counts][0] + ' прогонов. В таблице приведены средние значения.' : '';
+    byId('experiment-note').textContent = 'При 0,25 с средние могут отличаться от основного эксперимента, где использованы все 30 прогонов.';
   } catch {
+    byId('experiment-body').replaceChildren();
     byId('experiment-note').textContent = 'Таблицу эксперимента загрузить не удалось. Она также приведена в отчёте.';
   }
 }
 
+loadIntervals();
 loadExperiment();
 try {
   config = await getFile('./web/config.json').then(r => r.json());

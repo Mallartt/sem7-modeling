@@ -40,6 +40,14 @@ if ($LASTEXITCODE -ne 0) { throw "Independent service-time audit failed: exit $L
 & $javaExe -Xmx1024m -cp $classes CloudPresentationAudit $taskRoot 2>&1 |
     Tee-Object -FilePath (Join-Path $taskRoot 'results\presentation_audit_console.txt')
 if ($LASTEXITCODE -ne 0) { throw "Presentation API audit failed: exit $LASTEXITCODE" }
+$webDir = Join-Path $taskRoot 'docs\web'
+if (Test-Path -LiteralPath $webDir -PathType Container) {
+    if (!$ServiceTimeOnly) {
+        Copy-Item -LiteralPath (Join-Path $taskRoot 'results\main_aggregate.csv') -Destination $webDir
+        Copy-Item -LiteralPath (Join-Path $taskRoot 'results\paired_effects.csv') -Destination $webDir
+    }
+    Copy-Item -LiteralPath (Join-Path $taskRoot 'results\service_time_aggregate.csv') -Destination (Join-Path $webDir 'service_time.csv')
+}
 if ($ServiceTimeOnly) {
     Write-Host 'The 240 additional service-time runs and independent checks completed. Original results retained.'
 } else {
